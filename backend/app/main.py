@@ -13,7 +13,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="AI Raw Video Editor", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="RawToReel", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.ALLOWED_ORIGINS,

@@ -1,4 +1,4 @@
-# AI Raw Video Editor
+# RawToReel
 
 Local video editor directed by Claude Code. No AI API, no cloud rendering.
 Design and limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Status: Phase 1 of 8.**

@@ -5,7 +5,7 @@ import Link from "next/link";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AI Raw Video Editor",
+  title: "RawToReel",
   description: "Local video editing directed by Claude Code",
 };
 
@@ -21,7 +21,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 <span className="h-5 w-0.5 bg-playhead" />
                 <span className="h-3 w-1.5 rounded-r-sm bg-control" />
               </span>
-              AI Raw Video Editor
+              RawToReel
             </Link>
           </div>
         </header>
