@@ -58,6 +58,47 @@ export type Analysis = {
 
 export type MusicAnalysis = { tempo: number | null; beats: number[]; energy_db: number[] };
 
+export type RenderKind = "preview" | "1080p" | "4k";
+
+export type Render = {
+  id: string;
+  version: number;
+  kind: RenderKind;
+  status: "waiting" | "running" | "done" | "failed" | "cancelled";
+  progress: number;
+  error: string | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  size: number | null;
+  duration: number | null;
+  created_at: string;
+};
+
+export type Edit = {
+  /** Newest first. */
+  versions: { version: number; summary: string; created_at: string }[];
+  /** version is the edit that answered the request, or null while it is open. */
+  requests: { id: number; text: string; version: number | null }[];
+  /** Newest first. */
+  renders: Render[];
+  activity: { text: string; seconds_ago: number } | null;
+};
+
+export type SavedTimeline = {
+  version: number;
+  summary: string;
+  timeline: {
+    texts?: { content: string; start: number; end: number }[];
+    subtitles?: { text: string; start: number; end: number }[];
+    music?: { media_id: string } | null;
+  };
+  errors: string[];
+  warnings: string[];
+  duration?: number;
+  clips?: { name: string; kind: string; media_id: string; start: number; end: number; beat_offset: number | null }[];
+};
+
 export type SystemCheck = {
   key: string;
   label: string;
@@ -113,6 +154,9 @@ export const fileUrl = (projectId: string, id: string) => `${BASE}${mediaPath(pr
 export const sheetUrl = (projectId: string, id: string, number: number) =>
   `${BASE}${mediaPath(projectId, id)}/sheets/${number}`;
 
+export const renderUrl = (projectId: string, id: string, download = false) =>
+  `${BASE}${projectPath(projectId)}/renders/${id}/file${download ? "?download=true" : ""}`;
+
 /** Uses XMLHttpRequest because fetch cannot report upload progress. */
 export function uploadMedia(
   projectId: string,
@@ -148,6 +192,17 @@ export const api = {
   getAnalysis: <T extends Analysis | MusicAnalysis>(projectId: string, id: string) =>
     request<T>(`${mediaPath(projectId, id)}/analysis`),
   retryAnalysis: (projectId: string, id: string) => request<void>(`${mediaPath(projectId, id)}/analysis`, "POST"),
+  getEdit: (projectId: string) => request<Edit>(`${projectPath(projectId)}/edit`),
+  getTimeline: (projectId: string, version: number) =>
+    request<SavedTimeline>(`${projectPath(projectId)}/timelines/${version}`),
+  restoreVersion: (projectId: string, version: number) =>
+    request<{ version: number }>(`${projectPath(projectId)}/timelines/${version}/restore`, "POST"),
+  addRequest: (projectId: string, text: string) => request<void>(`${projectPath(projectId)}/requests`, "POST", { text }),
+  removeRequest: (projectId: string, id: number) => request<void>(`${projectPath(projectId)}/requests/${id}`, "DELETE"),
+  startRender: (projectId: string, version: number, kind: RenderKind) =>
+    request<Render>(`${projectPath(projectId)}/renders`, "POST", { version, kind }),
+  cancelRender: (projectId: string, id: string) => request<void>(`${projectPath(projectId)}/renders/${id}/cancel`, "POST"),
+  removeRender: (projectId: string, id: string) => request<void>(`${projectPath(projectId)}/renders/${id}`, "DELETE"),
   system: () => request<SystemCheck[]>("/api/system"),
 };
 

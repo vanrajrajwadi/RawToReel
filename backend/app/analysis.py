@@ -144,7 +144,7 @@ def _frames(path: Path, width: int, height: int, media_id: str) -> Iterator[np.n
         raise ffmpeg.UnreadableMedia("FFmpeg is not installed. Follow the README, then try again.")
     process = subprocess.Popen(
         [executable, "-v", "error", *ffmpeg.INPUT_SAFETY, "-i", str(path), "-map", "0:V:0",
-         "-vf", f"fps={FPS},scale={width}:{height}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+         "-vf", f"fps={FPS},scale={width}:{height},{ffmpeg.tone_filter(path)}format=bgr24", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         creationflags=ffmpeg.NO_WINDOW,
     )

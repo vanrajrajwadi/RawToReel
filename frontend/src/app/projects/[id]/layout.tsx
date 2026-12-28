@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { use, useCallback, type ReactNode } from "react";
 import { ErrorNote } from "@/components/error-note";
+import { EditProvider } from "@/components/edit-provider";
 import { ProjectProvider, useProject } from "@/components/project-provider";
 import { Workflow } from "@/components/workflow";
 import { api, ApiError, errorMessage } from "@/lib/api";
@@ -39,7 +40,9 @@ export default function ProjectLayout({ params, children }: LayoutProps<"/projec
   if (!data) return <p className="text-muted">Loading project…</p>;
   return (
     <ProjectProvider key={data[0].id} project={data[0]} media={data[1]}>
-      <Shell>{children}</Shell>
+      <EditProvider projectId={data[0].id}>
+        <Shell>{children}</Shell>
+      </EditProvider>
     </ProjectProvider>
   );
 }

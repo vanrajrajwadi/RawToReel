@@ -76,6 +76,15 @@ def _probe(path: Path) -> dict:
     )
 
 
+def tone_filter(path: Path) -> str:
+    """Filters that bring HDR video, common on newer phones, into the normal colour range. Empty for other files."""
+    streams = _probe(path).get("streams", [])
+    if any(s.get("color_transfer") in ("smpte2084", "arib-std-b67") for s in streams):
+        return ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
+                "zscale=t=bt709:m=bt709:r=tv,")
+    return ""
+
+
 def inspect(path: Path, kind: str, thumbnail: Path) -> MediaInfo:
     """Check that the file really is `kind`, measure it, and write its thumbnail."""
     data = _probe(path)
@@ -107,7 +116,8 @@ def inspect(path: Path, kind: str, thumbnail: Path) -> MediaInfo:
 
     seek = ["-ss", f"{info.duration * 0.1:.3f}"] if info.duration else []
     # Fits inside 640x640. FFmpeg applies the camera's rotation flag first.
-    scale = "scale=iw*sar:ih,setsar=1,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p"
+    scale = "scale=iw*sar:ih,setsar=1,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+    scale += tone_filter(path) + "format=yuvj420p"
     _run("ffmpeg", [*seek, *source, "-map", f"0:{picture['index']}", "-vf", scale, "-q:v", "4", *output], 120)
     if not thumbnail.is_file():
         raise UnreadableMedia("No picture could be read from this file. It may be damaged.")

@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import analysis, config, db, media, projects, system
+from . import analysis, config, db, edits, media, projects, renders, system
 
 
 @asynccontextmanager
@@ -12,7 +12,9 @@ async def lifespan(_: FastAPI):
     db.init()
     media.clear_partial_uploads()
     analysis.start()
+    renders.start()
     yield
+    renders.stop()
     analysis.stop()
 
 
@@ -26,6 +28,7 @@ app.add_middleware(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
 app.include_router(projects.router)
 app.include_router(media.router)
+app.include_router(edits.router)
 app.include_router(system.router)
 
 

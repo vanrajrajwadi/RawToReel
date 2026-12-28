@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from . import analysis, config, db
+from . import analysis, config, db, renders
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -16,7 +16,7 @@ Resolution = Literal["1080p", "4k"]
 Fps = Literal[24, 25, 30, 60]
 Duration = Annotated[int, Field(ge=5, le=3600)]
 
-SUBFOLDERS = ("originals", "analysis", "timelines", "renders")
+SUBFOLDERS = ("originals", "analysis", "renders")
 
 
 class ProjectCreate(BaseModel):
@@ -117,7 +117,7 @@ def update_project(project_id: str, body: ProjectUpdate) -> Project:
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: str) -> None:
     """Remove the project from the app and move its files to storage/trash."""
-    with analysis.released(project_id), db.connect() as conn:
+    with renders.released(project_id), analysis.released(project_id), db.connect() as conn:
         _get(conn, project_id)
         conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
         folder = config.STORAGE / "projects" / project_id

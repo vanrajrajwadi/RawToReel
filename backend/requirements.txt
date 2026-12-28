@@ -1,3 +1,4 @@
 fastapi>=0.168,<1
 uvicorn[standard]>=0.58,<1
 opencv-python-headless>=5.1,<6
+mcp>=2.4,<3

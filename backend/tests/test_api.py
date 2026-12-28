@@ -23,7 +23,7 @@ def test_create_persists_and_makes_folders(client, tmp_path):
     assert project["name"] == "Goa trip"
     assert client.get(f"/api/projects/{project['id']}").json() == project
     folders = {p.name for p in (tmp_path / "projects" / project["id"]).iterdir()}
-    assert folders == {"originals", "analysis", "timelines", "renders"}
+    assert folders == {"originals", "analysis", "renders"}
 
 
 @pytest.mark.parametrize(

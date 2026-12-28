@@ -10,7 +10,7 @@ Claude Code connects **to the app**. The app never connects to Claude.
  Browser (Next.js :3000)                    Claude Code (your subscription login)
    upload, preview, export                    looks at frames, makes edit decisions
             |                                               |
-            | HTTP, localhost only                          | MCP tools, local stdio (Phase 5)
+            | HTTP, localhost only                          | MCP tools, local stdio
             v                                               v
         +---------------- FastAPI backend :8000 ----------------+
         |  projects - media - analysis - timeline check - jobs   |
@@ -23,22 +23,25 @@ Claude Code connects **to the app**. The app never connects to Claude.
 One edit, start to finish:
 
 1. You upload media in the browser. The backend probes and analyses it with FFmpeg and OpenCV.
-2. The app shows a ready-made request, such as "Edit project a1b2c3", with a copy button.
+2. The app shows a ready-made request, such as `/edit-video a1b2c3d4e5f6`, with a copy button.
 3. You send it to Claude Code, opened in this folder. This is the one manual step.
 4. Claude Code calls the app's tools: read the project brief, view frame contact sheets, read measured cuts, motion and beats, then submit a timeline.
 5. The backend validates the timeline. If it is invalid, Claude gets the exact errors and corrects it.
 6. FFmpeg renders locally. The browser shows real progress and the result.
-7. For changes, tell Claude Code "make the ending slower". It submits a new timeline version. Old versions are kept.
+7. For changes, tell Claude Code "make the ending slower", or add requests in the app and send the command again. It submits a new timeline version. Old versions are kept.
 
-### Planned MCP tools (Phase 5)
+### MCP tools
+
+`.mcp.json` tells Claude Code how to start `backend/mcp_server.py`. The skill in `.claude/skills/edit-video` tells it how to direct.
 
 | Tool | Purpose |
 |---|---|
-| `list_projects`, `get_project` | Brief, settings, media list, measurements |
-| `view_frames` | Labelled contact sheets returned as images |
-| `get_style_profile`, `save_style_profile` | Measured reference data plus Claude's visual reading of it |
-| `get_timeline`, `submit_timeline` | Read or replace the edit; validated on submit |
-| `start_render`, `get_render_status` | Run FFmpeg and follow it |
+| `list_projects`, `get_project` | Brief, settings, files with measurements, reference style, open change requests |
+| `view_sheet`, `view_frames`, `view_photos` | Labelled contact sheets returned as images |
+| `get_music` | Beat times and loudness per second |
+| `get_timeline`, `submit_timeline` | Read an edit, or check and save a new version, which starts its preview |
+| `wait_for_render`, `view_render` | Follow the render and look at the result |
+| `export_video` | Final 1080p or 4K file, when the user asks |
 
 ## 2. Subscription limits (checked in the official docs, December 2026)
 
@@ -59,7 +62,7 @@ personal app may drive it on a subscription login, so this project does not use 
 |---|---|---|
 | Claude watches the video | Claude receives images, not MP4 | Sampled frames plus measured motion, cuts and loudness |
 | Claude hears the music | No audio input | Beat and energy detection by signal processing; Claude gets timestamps |
-| Automatic subtitles | Needs a speech model, which you excluded | You supply an SRT file or text; the app times, styles and burns it in |
+| Automatic subtitles | Needs a speech model, which you excluded | You give Claude Code an SRT file or timed text; the app styles it and burns it in |
 | Finding the best moments | Movement and sharpness can be measured; meaning cannot | The app marks busy moments and quality problems; Claude judges the frames |
 | Slow motion, wipes and text effects in the reference | A finished video does not say how they were made | Claude judges them from frames taken across the transitions |
 | Exact copy of a reference style | Effects cannot be recovered exactly from finished video | Measured cut rhythm, colour and motion, plus Claude's reading of the frames |
@@ -72,7 +75,7 @@ personal app may drive it on a subscription login, so this project does not use 
 Planned around a 4-core laptop with integrated Intel graphics and 16 GB RAM.
 
 - Previews render at low resolution. 1080p is the practical export default.
-- 4K export will be offered but slow. Intel hardware encoding will be tested in Phase 6, not assumed.
+- 4K export works but is slow. Intel hardware encoding was tested and was no faster than x264 here, so it is not used.
 - Media, temporary files and renders stay under `storage/` in the project folder.
 - One render at a time.
 
@@ -80,31 +83,36 @@ Planned around a 4-core laptop with integrated Intel graphics and 16 GB RAM.
 
 ```
 storage/
-  app.db                     SQLite metadata
+  app.db                     SQLite: projects, files, measurements, every timeline version
   projects/<id>/
     originals/               uploads, never modified
     analysis/                frames, contact sheets, measurements
-    timelines/v001.json ...  every version kept
-    renders/                 previews and exports
+    renders/                 previews and exports; cache/ holds finished preview clips (at most 2 GB)
   trash/                     deleted projects and removed files are moved here, not erased
 ```
 
-### Timeline sketch (finalised in Phase 5)
+### Timeline
+
+The full format, with limits and descriptions, is in `backend/app/timeline.py`. An example:
 
 ```json
 {
-  "version": 1,
-  "canvas": { "width": 1920, "height": 1080, "fps": 30 },
   "clips": [
-    { "media_id": "m1", "in": 4.2, "out": 7.0, "speed": 0.5,
-      "effects": [{ "type": "zoom", "from": 1.0, "to": 1.12 }],
-      "transition_out": { "type": "dissolve", "duration": 0.4 } },
-    { "media_id": "photo3", "duration": 2.5, "effects": [{ "type": "pan", "direction": "left" }] }
+    { "media_id": "6ba30e893ffb", "source_start": 4.2, "source_end": 7.0, "speed": 0.5, "zoom_to": 1.12 },
+    { "media_id": "807a4f7c881c", "duration": 2.5, "focus_to": { "x": 0.7, "y": 0.5 },
+      "transition": { "type": "dissolve", "duration": 0.4 } }
   ],
-  "text": [{ "content": "Day one", "start": 0.5, "end": 3.0, "style": "title" }],
-  "audio": { "media_id": "music1", "fade_in": 1.0, "fade_out": 2.5 }
+  "look": { "contrast": 0.15, "teal_orange": 0.3 },
+  "texts": [{ "content": "Day one", "start": 0.5, "end": 3.0, "animation": "rise" }],
+  "music": { "media_id": "bcdd9fbb04fa", "fade_out": 2.5 },
+  "fade_out": 1.5
 }
 ```
+
+### Rendering
+
+`engine.py` draws each clip as an exact number of frames, blends neighbours where there is a transition, and feeds
+everything into one encoder that adds the grade, texts and sound. `mix.py` mixes the sound. `renders.py` runs one job at a time.
 
 Claude writes this data only. It never writes FFmpeg commands: the backend builds them from validated values,
 so a bad timeline cannot run arbitrary commands or touch the originals.
