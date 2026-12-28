@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fileUrl, type Media } from "@/lib/api";
+import { MusicReport } from "./music-report";
 import { SceneReport } from "./scene-report";
 
 export function MediaDialog({ projectId, media, onClose }: { projectId: string; media: Media; onClose: () => void }) {
@@ -46,7 +47,12 @@ export function MediaDialog({ projectId, media, onClose }: { projectId: string; 
           <video src={src} controls autoPlay playsInline className={fit} onError={() => setFailed(true)} />
         )}
       </div>
-      {media.analysis === "done" && <SceneReport projectId={projectId} media={media} />}
+      {media.analysis === "done" &&
+        (media.kind === "music" ? (
+          <MusicReport projectId={projectId} media={media} />
+        ) : (
+          <SceneReport projectId={projectId} media={media} />
+        ))}
     </dialog>
   );
 }

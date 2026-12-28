@@ -1,7 +1,7 @@
 # RawToReel
 
 Local video editor directed by Claude Code. No AI API, no cloud rendering.
-Design and limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Status: Phase 3 of 8.**
+Design and limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Status: Phase 4 of 8.**
 
 ## Requirements
 

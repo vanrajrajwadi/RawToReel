@@ -1,4 +1,4 @@
-"""Measures uploaded videos with OpenCV, one at a time, on a background thread.
+"""Measures uploaded videos and music, one at a time, on a background thread.
 
 The numbers are signal processing, not AI. Claude judges the footage itself
 from the contact sheets written here.
@@ -17,10 +17,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import config, db, ffmpeg
+from . import config, db, ffmpeg, music, style
 
-KINDS = ("video", "reference")
-VERSION = 1  # raise this when results change, so that saved ones are measured again
+KINDS = ("video", "reference", "music")
+VERSION = 2  # raise this when results change, so that saved ones are measured again
 FPS = 15  # frames measured per second of video, so cuts are timed to about 0.07 s
 SIZE = 384  # longest side of a measured frame, and of a contact sheet cell
 MIN_SCENE = 0.4
@@ -45,7 +45,7 @@ _thread: threading.Thread | None = None
 
 
 def start() -> None:
-    """Start the worker and queue every video that has no result yet."""
+    """Start the worker and queue every file that has no result yet."""
     global _jobs, _thread
     _jobs = queue.SimpleQueue()
     _shutdown.clear()
@@ -55,7 +55,7 @@ def start() -> None:
             "DELETE FROM analysis WHERE result IS NOT NULL AND json_extract(result, '$.version') IS NOT ?", (VERSION,)
         )
         rows = conn.execute(
-            "SELECT id FROM media WHERE kind IN ('video', 'reference')"
+            "SELECT id FROM media WHERE kind != 'photo'"
             " AND id NOT IN (SELECT media_id FROM analysis) ORDER BY created_at"
         ).fetchall()
     for row in rows:
@@ -179,10 +179,7 @@ def _camera_step(before: np.ndarray, after: np.ndarray) -> tuple[float, float, f
 
 
 def _find_cuts(change: np.ndarray) -> list[int]:
-    """Frames that differ from the previous one far more than their neighbours do.
-
-    shortcut: finds hard cuts only, extend it if Phase 4 needs dissolves and fades.
-    """
+    """Frames that differ from the previous one far more than their neighbours do."""
     cuts = [0]
     for i in range(1, len(change)):
         # A camera flash changes the picture twice in a row, so neither change stands out.
@@ -243,42 +240,73 @@ def _pick_frames(scenes: list[tuple[float, float]]) -> list[tuple[int, float]]:
     ]
 
 
-def _write_sheets(folder: Path, frames: list[dict], pictures: list[bytes], frame_height: int) -> int:
+def _write_sheets(folder: Path, labels: list[str], pictures: list[bytes], frame_height: int, first: int = 1) -> int:
+    """Write numbered contact sheets and return how many."""
     cell_height = min(MAX_CELL_HEIGHT, frame_height)
     folder.mkdir(parents=True, exist_ok=True)
     per_sheet = SHEET_COLUMNS * SHEET_ROWS
-    for start in range(0, len(frames), per_sheet):
-        group = frames[start:start + per_sheet]
+    for start in range(0, len(labels), per_sheet):
+        group = labels[start:start + per_sheet]
         rows = -(-len(group) // SHEET_COLUMNS)
         sheet = np.zeros((rows * (cell_height + LABEL_HEIGHT), SHEET_COLUMNS * SIZE, 3), np.uint8)
-        for n, frame in enumerate(group):
+        for n, label in enumerate(group):
             image = cv2.imdecode(np.frombuffer(pictures[start + n], np.uint8), cv2.IMREAD_COLOR)
             scale = min(1, cell_height / image.shape[0])
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
             top, left = n // SHEET_COLUMNS * (cell_height + LABEL_HEIGHT), n % SHEET_COLUMNS * SIZE
-            cv2.putText(sheet, f"Scene {frame['scene']}  {frame['time']:.1f}s", (left + 6, top + 19),
+            cv2.putText(sheet, label, (left + 6, top + 19),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
             height, width = image.shape[:2]
             x = left + (SIZE - width) // 2
             sheet[top + LABEL_HEIGHT:top + LABEL_HEIGHT + height, x:x + width] = image
         # imwrite cannot open Windows paths with non-English letters, so write the bytes ourselves.
-        cv2.imencode(".jpg", sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tofile(folder / f"{start // per_sheet + 1}.jpg")
-    return -(-len(frames) // per_sheet)
+        cv2.imencode(".jpg", sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tofile(folder / f"{first + start // per_sheet}.jpg")
+    return -(-len(labels) // per_sheet)
 
 
-def _decibels(samples: np.ndarray) -> float | None:
-    if not len(samples):
-        return None
-    return round(float(20 * np.log10(max(np.sqrt(np.mean((samples / 32768.0) ** 2)), 1e-5))), 1)
+def _transition_pictures(
+    path: Path, width: int, height: int, media_id: str, transitions: list[dict]
+) -> tuple[list[str], list[bytes]]:
+    """Four frames across each of up to 12 transitions, so Claude can recognise wipes and other effects."""
+    blends = [t for t in transitions if t["kind"] != "cut"][:6]
+    cuts = [t for t in transitions if t["kind"] == "cut"]
+    room = min(len(cuts), 12 - len(blends))
+    chosen = blends + [cuts[i] for i in np.linspace(0, len(cuts) - 1, room).astype(int)] if room else blends
+    chosen.sort(key=lambda t: t["start"])
+    moments = []
+    for t in chosen:
+        steps = np.linspace(t["start"], t["end"], 4) if t["kind"] != "cut" else range(t["start"] - 1, t["end"] + 2)
+        moments += [(t, max(0, round(step))) for step in steps]
+    wanted, found = {index for _, index in moments}, {}
+    for index, frame in enumerate(_frames(path, width, height, media_id)):
+        if index in wanted:
+            found[index] = cv2.imencode(".jpg", frame)[1].tobytes()
+        if index >= max(wanted, default=0):
+            break
+    moments = [(t, index if index in found else max(found)) for t, index in moments]
+    return [f"{t['kind']}  {index / FPS:.2f}s" for t, index in moments], [found[index] for _, index in moments]
 
 
 def analyse(media: sqlite3.Row) -> dict:
     media_id, project_id = media["id"], media["project_id"]
     path = config.STORAGE / "projects" / project_id / "originals" / (media_id + media["ext"])
+    # Sound first: reading it cannot be interrupted, so it must not hold up a removal later on.
+    warnings, sound = [], None
+    if media["has_audio"]:
+        try:
+            sound = _sound(path)
+        except ffmpeg.UnreadableMedia:
+            if media["kind"] == "music":
+                raise
+            warnings.append("The sound could not be read.")
+    if media["kind"] == "music":
+        return music.measure(sound)
+    is_reference = media["kind"] == "reference"
     scale = SIZE / max(media["width"], media["height"])
     width, height = (max(2, round(side * scale / 2) * 2) for side in (media["width"], media["height"]))
 
     change, steps, sharpness, brightness, blown = [], [], [], [], []
+    thumbs, colours = [], []  # reference only
     candidates: dict[int, tuple[float, float, bytes]] = {}  # sharpest frame of each short interval
     interval = max(0.25, media["duration"] / 2400)  # limits memory on very long videos
     old_hsv = old_gray = None
@@ -294,6 +322,10 @@ def analyse(media: sqlite3.Row) -> dict:
         slot = int(time / interval)
         if slot not in candidates or sharp > candidates[slot][0]:
             candidates[slot] = (sharp, time, cv2.imencode(".jpg", frame)[1].tobytes())
+        if is_reference:
+            thumbs.append(cv2.resize(gray, style.THUMB, interpolation=cv2.INTER_AREA))
+            if index % (FPS * max(1, int(media["duration"] / 300))) == 0:  # at most about 300 samples
+                colours.append(cv2.resize(frame, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA))
         old_hsv, old_gray = hsv, gray
         _progress[media_id] = min(0.98, time / media["duration"])
     if not change:
@@ -301,9 +333,11 @@ def analyse(media: sqlite3.Row) -> dict:
 
     change, steps = np.array(change), np.array(steps)
     cuts = _find_cuts(change)
+    transitions = []
+    if is_reference:
+        cuts, transitions = style.find_transitions(cuts, style.find_blends(np.stack(thumbs)))
     edges = [*cuts, len(change)]
     spans = [(a / FPS, b / FPS) for a, b in zip(edges, edges[1:])]
-    sound = _sound(path) if media["has_audio"] else None
 
     scenes = []
     for number, (a, b) in enumerate(zip(edges, edges[1:]), 1):
@@ -321,7 +355,9 @@ def analyse(media: sqlite3.Row) -> dict:
             "number": number, "start": round(a / FPS, 2), "end": round(b / FPS, 2), "camera": camera,
             "activity": round(float(change[inside].mean()), 1) if b - a > 1 else 0.0,
             "sharpness": round(sharp), "brightness": round(light),
-            "loudness_db": None if sound is None else _decibels(sound[int(a / FPS * 8000):int(b / FPS * 8000)]),
+            "loudness_db": None if sound is None else music.decibels(
+                sound[int(a / FPS * music.RATE):int(b / FPS * music.RATE)]
+            ),
             "issues": issues,
         })
 
@@ -342,16 +378,38 @@ def analyse(media: sqlite3.Row) -> dict:
         _, time, picture = min(own, key=lambda c: abs(c[1] - target))
         frames.append({"scene": scene + 1, "time": round(time, 2)})
         pictures.append(picture)
-    sheets = _write_sheets(sheet_folder(project_id, media_id), frames, pictures, height)
+    folder = sheet_folder(project_id, media_id)
+    sheets = _write_sheets(folder, [f"Scene {f['scene']}  {f['time']:.1f}s" for f in frames], pictures, height)
     read, expected = len(change) / FPS, media["duration"]
-    warning = None
     if read < expected - max(1, expected * 0.05):
-        warning = f"The picture stops at {read:.1f} of {expected:.1f} seconds. The file may be damaged."
-    return {"warning": warning, "scenes": scenes, "moments": sorted(moments), "frames": frames, "sheets": sheets}
+        warnings.append(f"The picture stops at {read:.1f} of {expected:.1f} seconds. The file may be damaged.")
+    result = {
+        "warning": " ".join(warnings) or None,
+        "scenes": scenes, "moments": sorted(moments), "frames": frames, "sheets": sheets,
+    }
+    if is_reference:
+        tempo, beats = music.find_beats(sound) if sound is not None else (None, [])
+        joins = [(t["start"] + t["end"] + 1) / 2 / FPS for t in transitions if not t["kind"].startswith("fade")]
+        labels, pictures = _transition_pictures(path, width, height, media_id, transitions)
+        result["style"] = {
+            "rhythm": style.measure_rhythm(spans),
+            "transitions": [
+                {"kind": t["kind"], "time": round((t["start"] + t["end"] + 1) / 2 / FPS, 2),
+                 "duration": 0 if t["kind"] == "cut" else round((t["end"] - t["start"]) / FPS, 2)}
+                for t in transitions
+            ],
+            "colour": style.measure_colour(colours),
+            "camera": style.share_of_time([piece for scene in scenes for piece in scene["camera"]]),
+            "tempo": tempo,
+            "sync": style.measure_sync(joins, beats, tempo),
+            # Numbered straight after the ordinary sheets.
+            "transition_sheets": _write_sheets(folder, labels, pictures, height, sheets + 1),
+        }
+    return result
 
 
 def _sound(path: Path) -> np.ndarray:
     data = ffmpeg.run_bytes(
-        [*ffmpeg.INPUT_SAFETY, "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], 600
+        [*ffmpeg.INPUT_SAFETY, "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(music.RATE), "-f", "s16le", "-"], 600
     )
     return np.frombuffer(data[:len(data) // 2 * 2], np.int16)

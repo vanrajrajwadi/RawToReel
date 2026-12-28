@@ -100,7 +100,7 @@ function MediaCard({ media, onOpen }: { media: Media; onOpen: () => void }) {
             <p className={`text-sm ${media.analysis === "failed" ? "text-danger" : "text-muted"}`}>
               {media.analysis === "waiting" && "Waiting to be analysed"}
               {media.analysis === "running" && `Analysing, ${Math.floor(media.analysis_progress * 100)}%`}
-              {media.analysis === "done" && "Analysed. Open to see its scenes"}
+              {media.analysis === "done" && `Analysed. Open to see its ${{ video: "scenes", reference: "style", music: "beat", photo: "" }[media.kind]}`}
               {media.analysis === "failed" && media.analysis_error}
             </p>
           )}

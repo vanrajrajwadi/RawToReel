@@ -26,7 +26,7 @@ export type Media = {
   codec: string | null;
   has_audio: boolean;
   created_at: string;
-  /** null for photos and music, which are not analysed. */
+  /** null for photos, which are not analysed. */
   analysis: "waiting" | "running" | "done" | "failed" | null;
   analysis_progress: number;
   analysis_error: string | null;
@@ -44,7 +44,19 @@ export type Analysis = {
   }[];
   moments: number[];
   sheets: number;
+  /** Reference videos only. */
+  style?: {
+    rhythm: { shots: number; typical: number; shortest: number; longest: number; opening: number; ending: number };
+    transitions: { kind: string; time: number; duration: number }[];
+    colour: { summary: string; shadows?: string | null; midtones?: string | null; highlights?: string | null; black_bars?: boolean };
+    camera: Record<string, number>;
+    tempo: number | null;
+    sync: { on_beat: number; by_chance: number } | null;
+    transition_sheets: number;
+  };
 };
+
+export type MusicAnalysis = { tempo: number | null; beats: number[]; energy_db: number[] };
 
 export type SystemCheck = {
   key: string;
@@ -133,7 +145,8 @@ export const api = {
   deleteProject: (id: string) => request<void>(projectPath(id), "DELETE"),
   listMedia: (projectId: string) => request<Media[]>(`${projectPath(projectId)}/media`),
   deleteMedia: (projectId: string, id: string) => request<void>(mediaPath(projectId, id), "DELETE"),
-  getAnalysis: (projectId: string, id: string) => request<Analysis>(`${mediaPath(projectId, id)}/analysis`),
+  getAnalysis: <T extends Analysis | MusicAnalysis>(projectId: string, id: string) =>
+    request<T>(`${mediaPath(projectId, id)}/analysis`),
   retryAnalysis: (projectId: string, id: string) => request<void>(`${mediaPath(projectId, id)}/analysis`, "POST"),
   system: () => request<SystemCheck[]>("/api/system"),
 };

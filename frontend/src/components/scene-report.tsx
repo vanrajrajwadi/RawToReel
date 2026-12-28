@@ -1,15 +1,16 @@
 "use client";
 
 import { useCallback } from "react";
-import { api, errorMessage, sheetUrl, type Media } from "@/lib/api";
+import { api, errorMessage, sheetUrl, type Analysis, type Media } from "@/lib/api";
 import { formatTime } from "@/lib/media-kinds";
 import { useLoad } from "@/lib/use-load";
+import { StyleReport } from "./style-report";
 
 const CELL = "py-2 pr-4 align-top";
 
 /** The same measurements and frames Claude will work from. */
 export function SceneReport({ projectId, media }: { projectId: string; media: Media }) {
-  const load = useCallback(() => api.getAnalysis(projectId, media.id), [projectId, media.id]);
+  const load = useCallback(() => api.getAnalysis<Analysis>(projectId, media.id), [projectId, media.id]);
   const { data, error } = useLoad(load);
 
   if (error) return <p className="p-4 text-sm text-danger">{errorMessage(error)}</p>;
@@ -18,6 +19,7 @@ export function SceneReport({ projectId, media }: { projectId: string; media: Me
   return (
     <div className="space-y-6 p-4">
       {data.warning && <p className="text-sm text-playhead">{data.warning}</p>}
+      {data.style && <StyleReport style={data.style} />}
       <section aria-labelledby="scenes-title">
         <h3 id="scenes-title" className="font-semibold">
           {data.scenes.length === 1 ? "1 scene" : `${data.scenes.length} scenes`}
@@ -61,12 +63,12 @@ export function SceneReport({ projectId, media }: { projectId: string; media: Me
       <section aria-labelledby="frames-title">
         <h3 id="frames-title" className="mb-3 font-semibold">Frames for Claude</h3>
         <div className="space-y-3">
-          {Array.from({ length: data.sheets }, (_, i) => (
+          {Array.from({ length: data.sheets + (data.style?.transition_sheets ?? 0) }, (_, i) => (
             // eslint-disable-next-line @next/next/no-img-element -- served by the local backend
             <img
               key={i}
               src={sheetUrl(projectId, media.id, i + 1)}
-              alt={`Frames from ${media.name}, sheet ${i + 1} of ${data.sheets}`}
+              alt={`Frames from ${media.name}, sheet ${i + 1}`}
               loading="lazy"
               className="w-full rounded-md"
             />

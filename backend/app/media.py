@@ -49,7 +49,7 @@ class Media(BaseModel):
     codec: str | None
     has_audio: bool
     created_at: str
-    # None for photos and music, which are not analysed.
+    # None for photos, which are not analysed.
     analysis: Literal["waiting", "running", "done", "failed"] | None = None
     analysis_progress: float = 0
     analysis_error: str | None = None
@@ -208,13 +208,13 @@ def get_analysis(project_id: str, media_id: str) -> dict:
     with db.connect() as conn:
         row = conn.execute("SELECT result FROM analysis WHERE media_id = ?", (media_id,)).fetchone()
     if row is None or row["result"] is None:
-        raise HTTPException(404, "This video has not been analysed yet")
+        raise HTTPException(404, "This file has not been analysed yet")
     return json.loads(row["result"])
 
 
 @router.post("/{media_id}/analysis", status_code=202)
 def retry_analysis(project_id: str, media_id: str) -> None:
-    """Analyse again after a failure. Finished and queued videos are left alone."""
+    """Analyse again after a failure. Finished and queued files are left alone."""
     _row(project_id, media_id)
     with db.connect() as conn:
         failed = conn.execute(
