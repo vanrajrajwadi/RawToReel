@@ -72,7 +72,7 @@ def test_missing_project(client):
 
 
 def test_system_reports_real_state_without_leaking_key(client, monkeypatch):
-    monkeypatch.setattr(system.shutil, "which", lambda _: None)
+    monkeypatch.setattr(system.ffmpeg, "find", lambda _: None)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-value")
     response = client.get("/api/system")
     checks = {c["key"]: c for c in response.json()}

@@ -16,6 +16,23 @@ CREATE TABLE IF NOT EXISTS projects (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS media (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    ext TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    duration REAL,
+    width INTEGER,
+    height INTEGER,
+    fps REAL,
+    codec TEXT,
+    has_audio INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS media_project ON media (project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS one_reference ON media (project_id) WHERE kind = 'reference';
 """
 
 
@@ -24,6 +41,7 @@ def connect() -> Iterator[sqlite3.Connection]:
     """Open a connection, commit on success, roll back on error, always close."""
     conn = sqlite3.connect(config.STORAGE / "app.db", timeout=10)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         with conn:
             yield conn

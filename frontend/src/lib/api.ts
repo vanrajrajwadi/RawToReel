@@ -12,6 +12,22 @@ export type ProjectInput = {
 
 export type Project = ProjectInput & { id: string; created_at: string; updated_at: string };
 
+export type MediaKind = "video" | "photo" | "music" | "reference";
+
+export type Media = {
+  id: string;
+  kind: MediaKind;
+  name: string;
+  size: number;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  codec: string | null;
+  has_audio: boolean;
+  created_at: string;
+};
+
 export type SystemCheck = {
   key: string;
   label: string;
@@ -19,6 +35,7 @@ export type SystemCheck = {
   detail: string;
 };
 
+const OFFLINE = "The editing backend is not running. Run start.cmd, then try again.";
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
 export class ApiError extends Error {
@@ -28,6 +45,15 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+function toError(data: { detail?: string | { loc: string[]; msg: string }[] } | null, status: number) {
+  const detail = data?.detail;
+  // FastAPI sends a string for app errors and a list for validation errors.
+  const message = Array.isArray(detail)
+    ? detail.map((d) => `${d.loc.at(-1)}: ${d.msg}`).join(". ")
+    : (detail ?? `The backend returned error ${status}.`);
+  return new ApiError(message, status);
 }
 
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -40,22 +66,43 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError("The editing backend is not running. Run start.cmd, then try again.", 0);
+    throw new ApiError(OFFLINE, 0);
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);
-  if (!response.ok) {
-    const detail = data?.detail;
-    // FastAPI sends a string for app errors and a list for validation errors.
-    const message = Array.isArray(detail)
-      ? detail.map((d) => `${d.loc.at(-1)}: ${d.msg}`).join(". ")
-      : (detail ?? `The backend returned error ${response.status}.`);
-    throw new ApiError(message, response.status);
-  }
+  if (!response.ok) throw toError(data, response.status);
   return data as T;
 }
 
 const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
+const mediaPath = (projectId: string, id: string) => `${projectPath(projectId)}/media/${encodeURIComponent(id)}`;
+
+export const thumbnailUrl = (projectId: string, id: string) => `${BASE}${mediaPath(projectId, id)}/thumbnail`;
+export const fileUrl = (projectId: string, id: string) => `${BASE}${mediaPath(projectId, id)}/file`;
+
+/** Uses XMLHttpRequest because fetch cannot report upload progress. */
+export function uploadMedia(
+  projectId: string,
+  kind: MediaKind,
+  file: File,
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal,
+): Promise<Media> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${BASE}${projectPath(projectId)}/media?kind=${kind}`);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () =>
+      xhr.status === 201 ? resolve(xhr.response) : reject(toError(xhr.response, xhr.status));
+    xhr.onerror = () => reject(new ApiError("The upload was interrupted. Check that the backend is running.", 0));
+    xhr.onabort = () => reject(new ApiError("Cancelled", 0));
+    signal.addEventListener("abort", () => xhr.abort());
+    xhr.send(file);
+  });
+}
 
 export const api = {
   listProjects: () => request<Project[]>("/api/projects"),
@@ -63,6 +110,8 @@ export const api = {
   createProject: (input: ProjectInput) => request<Project>("/api/projects", "POST", input),
   updateProject: (id: string, input: ProjectInput) => request<Project>(projectPath(id), "PATCH", input),
   deleteProject: (id: string) => request<void>(projectPath(id), "DELETE"),
+  listMedia: (projectId: string) => request<Media[]>(`${projectPath(projectId)}/media`),
+  deleteMedia: (projectId: string, id: string) => request<void>(mediaPath(projectId, id), "DELETE"),
   system: () => request<SystemCheck[]>("/api/system"),
 };
 

@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from . import config
+from . import config, ffmpeg
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -24,10 +24,10 @@ class Check(BaseModel):
 
 
 def _ffmpeg_tool(name: str) -> Check:
-    path = shutil.which(name)
+    path = ffmpeg.find(name)
     label = "FFmpeg" if name == "ffmpeg" else "FFprobe"
     if path is None:
-        return Check(key=name, label=label, status="missing", detail="Not installed. Needed from Phase 2.")
+        return Check(key=name, label=label, status="missing", detail="Not installed. See the setup steps in the README.")
     try:
         result = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=10, check=True)
         version = result.stdout.split()[2]

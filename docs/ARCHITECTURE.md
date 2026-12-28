@@ -62,6 +62,7 @@ personal app may drive it on a subscription login, so this project does not use 
 | Automatic subtitles | Needs a speech model, which you excluded | You supply an SRT file or text; the app times, styles and burns it in |
 | Exact copy of a reference style | Effects cannot be recovered exactly from finished video | Measured cut rhythm, colour and motion, plus Claude's reading of the frames |
 | Reference text animation | No OCR model | Claude reads the text in frames; the closest built-in animation is used |
+| iPhone HEIC photos | Not accepted yet: untested, and most browsers cannot show them | Convert to JPG first |
 | Smooth slow motion from 30 fps | No real in-between frames | FFmpeg motion interpolation (slow, can show artefacts); best with 60 fps+ footage |
 
 ## 4. Target hardware
@@ -83,7 +84,7 @@ storage/
     analysis/                frames, contact sheets, measurements
     timelines/v001.json ...  every version kept
     renders/                 previews and exports
-  trash/<id>-<time>/         deleted projects are moved here, not erased
+  trash/                     deleted projects and removed files are moved here, not erased
 ```
 
 ### Timeline sketch (finalised in Phase 5)

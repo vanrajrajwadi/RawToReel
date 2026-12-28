@@ -1,7 +1,7 @@
 # RawToReel
 
 Local video editor directed by Claude Code. No AI API, no cloud rendering.
-Design and limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Status: Phase 1 of 8.**
+Design and limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Status: Phase 2 of 8.**
 
 ## Requirements
 
@@ -14,7 +14,10 @@ uv installs Python 3.14 if you do not have it.
 uv venv backend\.venv --python 3.14
 uv pip install --python backend\.venv\Scripts\python.exe -r backend\requirements-dev.txt
 npm --prefix frontend ci
+powershell -ExecutionPolicy Bypass -File scripts\get-ffmpeg.ps1
 ```
+
+The last command downloads FFmpeg 9.1 (252 MB) into `tools/`, checks it, and keeps about 440 MB.
 
 ## Run
 
@@ -32,4 +35,4 @@ npm --prefix frontend run lint
 npm --prefix frontend run build
 ```
 
-Projects are stored in `storage/`. Deleted projects move to `storage/trash/`.
+Projects are stored in `storage/`. Deleted projects and removed files move to `storage/trash/`.
