@@ -60,6 +60,7 @@ personal app may drive it on a subscription login, so this project does not use 
 | Claude watches the video | Claude receives images, not MP4 | Sampled frames plus measured motion, cuts and loudness |
 | Claude hears the music | No audio input | Beat and energy detection by signal processing; Claude gets timestamps |
 | Automatic subtitles | Needs a speech model, which you excluded | You supply an SRT file or text; the app times, styles and burns it in |
+| Finding the best moments | Movement and sharpness can be measured; meaning cannot | The app marks busy moments and quality problems; Claude judges the frames |
 | Exact copy of a reference style | Effects cannot be recovered exactly from finished video | Measured cut rhythm, colour and motion, plus Claude's reading of the frames |
 | Reference text animation | No OCR model | Claude reads the text in frames; the closest built-in animation is used |
 | iPhone HEIC photos | Not accepted yet: untested, and most browsers cannot show them | Convert to JPG first |

@@ -1,3 +1,4 @@
+import json
 import shutil
 import sqlite3
 import uuid
@@ -12,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.requests import ClientDisconnect
 
-from . import config, db, ffmpeg
+from . import analysis, config, db, ffmpeg
 
 router = APIRouter(prefix="/api/projects/{project_id}/media", tags=["media"])
 
@@ -31,6 +32,7 @@ TYPES: dict[str, dict[str, str]] = {
         ".aac": "audio/aac", ".flac": "audio/flac", ".ogg": "audio/ogg",
     },
 }
+COLUMNS = ("id", "kind", "name", "size", "duration", "width", "height", "fps", "codec", "has_audio", "created_at")
 WRITE_SIZE = 4 * 1024**2
 DISK_RESERVE = 2 * 1024**3  # keep this much free so the computer stays usable
 
@@ -47,6 +49,10 @@ class Media(BaseModel):
     codec: str | None
     has_audio: bool
     created_at: str
+    # None for photos and music, which are not analysed.
+    analysis: Literal["waiting", "running", "done", "failed"] | None = None
+    analysis_progress: float = 0
+    analysis_error: str | None = None
 
 
 def _folder(project_id: str) -> Path:
@@ -92,12 +98,15 @@ def _save(project_id: str, kind: str, name: str, ext: str, media_id: str, partia
             created_at=datetime.now(UTC).isoformat(), **vars(info),
         )
         partial.rename(original)
-        values = {**media.model_dump(), "project_id": project_id, "ext": ext}
+        values = {**media.model_dump(include=set(COLUMNS)), "project_id": project_id, "ext": ext}
         with db.connect() as conn:
             conn.execute(
                 f"INSERT INTO media ({', '.join(values)}) VALUES ({', '.join(':' + k for k in values)})",
                 values,
             )
+        if kind in analysis.KINDS:
+            media.analysis = "waiting"
+            analysis.enqueue(media_id)
         return media
     except BaseException as exc:
         original.unlink(missing_ok=True)
@@ -113,9 +122,24 @@ def _save(project_id: str, kind: str, name: str, ext: str, media_id: str, partia
 def list_media(project_id: str) -> list[Media]:
     with db.connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM media WHERE project_id = ? ORDER BY created_at", (project_id,)
+            "SELECT media.*, result IS NOT NULL AS analysed, error FROM media"
+            " LEFT JOIN analysis ON media_id = id WHERE project_id = ? ORDER BY created_at",
+            (project_id,),
         ).fetchall()
-    return [Media(**row) for row in rows]
+    return [_with_analysis(row) for row in rows]
+
+
+def _with_analysis(row: sqlite3.Row) -> Media:
+    media = Media(**{key: row[key] for key in COLUMNS})
+    if media.kind in analysis.KINDS:
+        progress = analysis.progress(media.id)
+        media.analysis_error = row["error"]
+        media.analysis_progress = progress or 0
+        media.analysis = (
+            "done" if row["analysed"] else "failed" if row["error"]
+            else "waiting" if progress is None else "running"
+        )
+    return media
 
 
 @router.post("", status_code=201)
@@ -177,6 +201,37 @@ def original(project_id: str, media_id: str) -> FileResponse:
     )
 
 
+@router.get("/{media_id}/analysis")
+def get_analysis(project_id: str, media_id: str) -> dict:
+    _row(project_id, media_id)
+    with db.connect() as conn:
+        row = conn.execute("SELECT result FROM analysis WHERE media_id = ?", (media_id,)).fetchone()
+    if row is None or row["result"] is None:
+        raise HTTPException(404, "This video has not been analysed yet")
+    return json.loads(row["result"])
+
+
+@router.post("/{media_id}/analysis", status_code=202)
+def retry_analysis(project_id: str, media_id: str) -> None:
+    """Analyse again after a failure. Finished and queued videos are left alone."""
+    _row(project_id, media_id)
+    with db.connect() as conn:
+        failed = conn.execute(
+            "DELETE FROM analysis WHERE media_id = ? AND error IS NOT NULL", (media_id,)
+        ).rowcount
+    if failed:
+        analysis.enqueue(media_id)
+
+
+@router.get("/{media_id}/sheets/{number}")
+def sheet(project_id: str, media_id: str, number: int) -> FileResponse:
+    _row(project_id, media_id)
+    path = analysis.sheet_folder(project_id, media_id) / f"{number}.jpg"
+    if not path.is_file():
+        raise HTTPException(404, "Sheet not found")
+    return FileResponse(path, media_type="image/jpeg")
+
+
 @router.delete("/{media_id}", status_code=204)
 def remove(project_id: str, media_id: str) -> None:
     """Take a file out of the project and move it to storage/trash."""
@@ -184,7 +239,7 @@ def remove(project_id: str, media_id: str) -> None:
     path = _folder(project_id) / "originals" / (media_id + row["ext"])
     trash = config.STORAGE / "trash"
     trash.mkdir(exist_ok=True)
-    with db.connect() as conn:
+    with analysis.released(project_id, media_id), db.connect() as conn:
         conn.execute("DELETE FROM media WHERE id = ?", (media_id,))
         try:
             if path.exists():
@@ -192,6 +247,7 @@ def remove(project_id: str, media_id: str) -> None:
         except OSError as exc:  # raising rolls the row deletion back
             raise HTTPException(409, "This file is in use. Close it and try again.") from exc
     _thumbnail(project_id, media_id).unlink(missing_ok=True)
+    shutil.rmtree(analysis.sheet_folder(project_id, media_id), ignore_errors=True)
 
 
 def clear_partial_uploads() -> None:

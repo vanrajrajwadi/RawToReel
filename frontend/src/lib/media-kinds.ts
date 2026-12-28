@@ -60,14 +60,18 @@ export const kindFromSlug = (slug: string) =>
 export function describeMedia(m: { duration: number | null; width: number | null; height: number | null; fps: number | null; size: number }) {
   const parts = [];
   if (m.duration !== null) {
-    const total = Math.max(1, Math.round(m.duration));
-    const [h, min, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
-    parts.push((h ? `${h}:${String(min).padStart(2, "0")}` : min) + ":" + String(s).padStart(2, "0"));
+    parts.push(formatTime(Math.max(1, Math.round(m.duration))));
   }
   if (m.width) parts.push(`${m.width}\u00a0×\u00a0${m.height}`);
   if (m.fps) parts.push(`${Number(m.fps.toFixed(2))}\u00a0fps`);
   parts.push(formatSize(m.size));
   return parts.join(", ");
+}
+
+export function formatTime(seconds: number) {
+  const total = Math.floor(seconds);
+  const [h, min, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
+  return (h ? `${h}:${String(min).padStart(2, "0")}` : min) + ":" + String(s).padStart(2, "0");
 }
 
 export function formatSize(bytes: number) {

@@ -42,7 +42,7 @@ def _opencv() -> Check:
         key="opencv",
         label="OpenCV",
         status="ok" if found else "missing",
-        detail="Installed" if found else "Not installed. Added in Phase 3.",
+        detail="Installed" if found else "Not installed. See the setup steps in the README.",
     )
 
 

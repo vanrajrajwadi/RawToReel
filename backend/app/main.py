@@ -4,14 +4,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, db, media, projects, system
+from . import analysis, config, db, media, projects, system
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
     media.clear_partial_uploads()
+    analysis.start()
     yield
+    analysis.stop()
 
 
 app = FastAPI(title="RawToReel", version="0.1.0", lifespan=lifespan)

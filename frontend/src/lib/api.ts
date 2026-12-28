@@ -26,6 +26,23 @@ export type Media = {
   codec: string | null;
   has_audio: boolean;
   created_at: string;
+  /** null for photos and music, which are not analysed. */
+  analysis: "waiting" | "running" | "done" | "failed" | null;
+  analysis_progress: number;
+  analysis_error: string | null;
+};
+
+export type Analysis = {
+  scenes: {
+    number: number;
+    start: number;
+    end: number;
+    motion: string;
+    loudness_db: number | null;
+    issues: string[];
+  }[];
+  moments: number[];
+  sheets: number;
 };
 
 export type SystemCheck = {
@@ -80,6 +97,9 @@ const mediaPath = (projectId: string, id: string) => `${projectPath(projectId)}/
 export const thumbnailUrl = (projectId: string, id: string) => `${BASE}${mediaPath(projectId, id)}/thumbnail`;
 export const fileUrl = (projectId: string, id: string) => `${BASE}${mediaPath(projectId, id)}/file`;
 
+export const sheetUrl = (projectId: string, id: string, number: number) =>
+  `${BASE}${mediaPath(projectId, id)}/sheets/${number}`;
+
 /** Uses XMLHttpRequest because fetch cannot report upload progress. */
 export function uploadMedia(
   projectId: string,
@@ -112,6 +132,8 @@ export const api = {
   deleteProject: (id: string) => request<void>(projectPath(id), "DELETE"),
   listMedia: (projectId: string) => request<Media[]>(`${projectPath(projectId)}/media`),
   deleteMedia: (projectId: string, id: string) => request<void>(mediaPath(projectId, id), "DELETE"),
+  getAnalysis: (projectId: string, id: string) => request<Analysis>(`${mediaPath(projectId, id)}/analysis`),
+  retryAnalysis: (projectId: string, id: string) => request<void>(`${mediaPath(projectId, id)}/analysis`, "POST"),
   system: () => request<SystemCheck[]>("/api/system"),
 };
 

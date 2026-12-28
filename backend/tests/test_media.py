@@ -69,7 +69,7 @@ def test_video_is_kept_exactly_and_measured(client, url, samples, tmp_path):
     assert (media["width"], media["height"], media["fps"], media["codec"]) == (320, 180, 30, "h264")
     assert media["duration"] == pytest.approx(2, abs=0.1)
     assert media["has_audio"] is True
-    assert client.get(url).json() == [media]
+    assert [m["id"] for m in client.get(url).json()] == [media["id"]]
 
     source = (samples / "clip.mp4").read_bytes()
     file = client.get(f"{url}/{media['id']}/file")

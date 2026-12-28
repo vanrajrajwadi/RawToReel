@@ -53,19 +53,19 @@ function DropZone({ kind }: { kind: MediaKind }) {
 }
 
 function MediaCard({ media, onOpen }: { media: Media; onOpen: () => void }) {
-  const { project, removeMedia } = useProject();
+  const { project, removeMedia, retryAnalysis } = useProject();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  async function remove() {
+  async function run(action: (id: string) => Promise<void>) {
     setBusy(true);
     setError(undefined);
     try {
-      await removeMedia(media.id);
+      await action(media.id);
     } catch (e) {
       setError(errorMessage(e));
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   return (
@@ -96,6 +96,19 @@ function MediaCard({ media, onOpen }: { media: Media; onOpen: () => void }) {
           {(media.kind === "video" || media.kind === "reference") && !media.has_audio && (
             <p className="text-sm text-muted">No sound</p>
           )}
+          {media.analysis && (
+            <p className={`text-sm ${media.analysis === "failed" ? "text-danger" : "text-muted"}`}>
+              {media.analysis === "waiting" && "Waiting to be analysed"}
+              {media.analysis === "running" && `Analysing, ${Math.floor(media.analysis_progress * 100)}%`}
+              {media.analysis === "done" && "Analysed. Open to see its scenes"}
+              {media.analysis === "failed" && media.analysis_error}
+            </p>
+          )}
+          {media.analysis === "failed" && (
+            <button type="button" className="btn btn-quiet mt-2" disabled={busy} onClick={() => run(retryAnalysis)}>
+              Analyse again
+            </button>
+          )}
           {error && <p role="alert" className="mt-1 text-sm text-danger">{error}</p>}
         </div>
         <button
@@ -104,7 +117,7 @@ function MediaCard({ media, onOpen }: { media: Media; onOpen: () => void }) {
           title="Remove (moves to storage/trash)"
           disabled={busy}
           className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-md text-muted hover:text-danger disabled:opacity-50"
-          onClick={remove}
+          onClick={() => run(removeMedia)}
         >
           <Trash2 aria-hidden className="size-4" />
         </button>

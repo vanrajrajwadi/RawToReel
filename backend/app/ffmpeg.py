@@ -40,21 +40,24 @@ def find(name: str) -> str | None:
     return str(bundled) if bundled.is_file() else shutil.which(name)
 
 
-def _run(name: str, args: list[str], timeout: int) -> str:
+def _run(name: str, args: list[str], timeout: int) -> bytes:
     path = find(name)
     if path is None:
         raise FFmpegMissing
     try:
         result = subprocess.run(
             [path, "-v", "error", *args],
-            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-            timeout=timeout, creationflags=NO_WINDOW,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, creationflags=NO_WINDOW,
         )
     except subprocess.TimeoutExpired as exc:
         raise UnreadableMedia("This file took too long to read. It may be damaged.") from exc
     if result.returncode != 0:
         raise UnreadableMedia("This file cannot be read. It may be damaged or in an unsupported format.")
     return result.stdout
+
+
+def run_bytes(args: list[str], timeout: int) -> bytes:
+    return _run("ffmpeg", args, timeout)
 
 
 def _number(value) -> float | None:

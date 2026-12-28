@@ -19,6 +19,7 @@ type ProjectContext = {
   setProject: (project: Project) => void;
   media: Media[];
   removeMedia: (id: string) => Promise<void>;
+  retryAnalysis: (id: string) => Promise<void>;
   uploads: Upload[];
   addFiles: (kind: MediaKind, files: File[]) => void;
   retryUpload: (key: number) => void;
@@ -78,6 +79,17 @@ export function ProjectProvider(props: { project: Project; media: Media[]; child
 
   useEffect(() => () => running.current?.controller.abort(), []);
 
+  const analysing = media.some((m) => m.analysis === "waiting" || m.analysis === "running");
+  useEffect(() => {
+    if (!analysing) return;
+    const timer = setInterval(async () => {
+      const latest = await api.listMedia(projectId).catch(() => []); // try again on the next tick
+      // Only update known files, so a slow reply cannot bring back a removed one.
+      setMedia((list) => list.map((m) => latest.find((l) => l.id === m.id) ?? m));
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [analysing, projectId]);
+
   const active = busy || next !== undefined;
   useEffect(() => {
     if (!active) return;
@@ -118,11 +130,17 @@ export function ProjectProvider(props: { project: Project; media: Media[]; child
     setMedia((list) => list.filter((m) => m.id !== id));
   }
 
+  async function retryAnalysis(id: string) {
+    await api.retryAnalysis(projectId, id);
+    setMedia((list) => list.map((m) => (m.id === id ? { ...m, analysis: "waiting" } : m)));
+  }
+
   const value = {
     project,
     setProject,
     media,
     removeMedia,
+    retryAnalysis,
     uploads,
     addFiles,
     retryUpload: (key: number) => patch(key, { status: "waiting", error: undefined }),

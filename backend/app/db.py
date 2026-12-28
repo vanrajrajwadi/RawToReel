@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS media (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS media_project ON media (project_id);
+-- One row per finished analysis, with either a result or an error.
+CREATE TABLE IF NOT EXISTS analysis (
+    media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+    result TEXT,
+    error TEXT
+);
 CREATE UNIQUE INDEX IF NOT EXISTS one_reference ON media (project_id) WHERE kind = 'reference';
 """
 

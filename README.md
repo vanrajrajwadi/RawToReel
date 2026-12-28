@@ -1,14 +1,16 @@
 # RawToReel
 
 Local video editor directed by Claude Code. No AI API, no cloud rendering.
-Design and limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Status: Phase 2 of 8.**
+Design and limits: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Status: Phase 3 of 8.**
 
 ## Requirements
 
 Windows, [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20.9 or newer, and [uv](https://docs.astral.sh/uv/).
 uv installs Python 3.14 if you do not have it.
 
-## Set up (once, PowerShell, from the cloned folder)
+## Set up (PowerShell, from the cloned folder)
+
+Run the second command again whenever you pull changes to `requirements.txt`.
 
 ```powershell
 uv venv backend\.venv --python 3.14
