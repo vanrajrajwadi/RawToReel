@@ -1,5 +1,7 @@
 import subprocess
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -23,6 +25,7 @@ def samples(tmp_path_factory):
     make("clip.mp4", *picture, *tone, "-pix_fmt", "yuv420p", "-shortest")
     make("silent.mp4", *picture, "-pix_fmt", "yuv420p")
     make("sideways.mp4", "-display_rotation", "90", "-i", str(folder / "silent.mp4"), "-c", "copy")
+    make("narrow.mp4", *picture, "-vf", "scale=240:180,setsar=4/3", "-pix_fmt", "yuv420p")
     make("song.mp3", *tone)
     for name in ("photo.jpg", "photo.png", "photo.webp"):
         make(name, *picture, "-frames:v", "1")
@@ -90,6 +93,23 @@ def test_photo_formats(client, url, samples, name):
 def test_rotated_media_reports_its_upright_size(client, url, samples, name, kind):
     media = send(client, url, samples / name, kind).json()
     assert (media["width"], media["height"]) == (180, 320)
+
+
+def test_stretched_video_reports_its_shown_size(client, url, samples):
+    media = send(client, url, samples / "narrow.mp4", "video").json()
+    assert (media["width"], media["height"]) == (320, 180)
+    thumbnail = client.get(f"{url}/{media['id']}/thumbnail").content
+    assert cv2.imdecode(np.frombuffer(thumbnail, np.uint8), cv2.IMREAD_COLOR).shape[:2] == (360, 640)
+
+
+def test_adding_and_removing_files_marks_the_project_edited(client, url, samples):
+    project = url.removesuffix("/media")
+    dates = [client.get(project).json()["updated_at"]]
+    media = send(client, url, samples / "photo.jpg", "photo").json()
+    dates.append(client.get(project).json()["updated_at"])
+    client.delete(f"{url}/{media['id']}")
+    dates.append(client.get(project).json()["updated_at"])
+    assert len(set(dates)) == 3 and dates == sorted(dates)
 
 
 @pytest.mark.parametrize("name", ["song.mp3", "cover.mp3"])

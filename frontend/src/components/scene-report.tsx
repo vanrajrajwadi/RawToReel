@@ -17,6 +17,7 @@ export function SceneReport({ projectId, media }: { projectId: string; media: Me
 
   return (
     <div className="space-y-6 p-4">
+      {data.warning && <p className="text-sm text-playhead">{data.warning}</p>}
       <section aria-labelledby="scenes-title">
         <h3 id="scenes-title" className="font-semibold">
           {data.scenes.length === 1 ? "1 scene" : `${data.scenes.length} scenes`}
@@ -38,7 +39,15 @@ export function SceneReport({ projectId, media }: { projectId: string; media: Me
                 <tr key={s.number}>
                   <td className={CELL}>{s.number}</td>
                   <td className={`${CELL} whitespace-nowrap`}>{s.start.toFixed(1)}–{s.end.toFixed(1)} s</td>
-                  <td className={CELL}>{s.motion}</td>
+                  <td className={CELL}>
+                    {s.camera.length === 1
+                      ? s.camera[0].motion
+                      : s.camera.map((c) => (
+                          <span key={c.start} className="block">
+                            {c.motion} from {c.start.toFixed(1)} s
+                          </span>
+                        ))}
+                  </td>
                   <td className={`${CELL} whitespace-nowrap`}>
                     {s.loudness_db === null ? "none" : s.loudness_db < -60 ? "silent" : `${s.loudness_db} dB`}
                   </td>

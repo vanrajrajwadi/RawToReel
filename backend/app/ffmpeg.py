@@ -107,12 +107,14 @@ def inspect(path: Path, kind: str, thumbnail: Path) -> MediaInfo:
 
     seek = ["-ss", f"{info.duration * 0.1:.3f}"] if info.duration else []
     # Fits inside 640x640. FFmpeg applies the camera's rotation flag first.
-    scale = "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p"
+    scale = "scale=iw*sar:ih,setsar=1,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p"
     _run("ffmpeg", [*seek, *source, "-map", f"0:{picture['index']}", "-vf", scale, "-q:v", "4", *output], 120)
     if not thumbnail.is_file():
         raise UnreadableMedia("No picture could be read from this file. It may be damaged.")
 
-    info.width, info.height = picture["width"], picture["height"]
+    # Some camcorders store a narrow picture that players stretch.
+    stretch = _number(picture.get("sample_aspect_ratio", "").replace(":", "/")) or 1
+    info.width, info.height = round(picture["width"] * stretch), picture["height"]
     if kind != "photo":
         info.fps = _number(picture.get("avg_frame_rate")) or _number(picture.get("r_frame_rate"))
     # The thumbnail is already upright, so it shows whether the stored size is sideways.

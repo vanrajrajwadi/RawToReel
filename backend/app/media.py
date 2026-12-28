@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.requests import ClientDisconnect
 
-from . import analysis, config, db, ffmpeg
+from . import analysis, config, db, ffmpeg, projects
 
 router = APIRouter(prefix="/api/projects/{project_id}/media", tags=["media"])
 
@@ -84,7 +84,7 @@ def _check_can_upload(project_id: str, kind: str, size: int) -> None:
     if not (ffmpeg.find("ffmpeg") and ffmpeg.find("ffprobe")):
         raise HTTPException(503, "FFmpeg is not installed. Follow the setup steps in the README, then try again.")
     if shutil.disk_usage(config.STORAGE).free - size < DISK_RESERVE:
-        raise HTTPException(507, "There is not enough free disk space for this file.")
+        raise HTTPException(507, "There is not enough free disk space for this file. You can empty the storage/trash folder.")
 
 
 def _save(project_id: str, kind: str, name: str, ext: str, media_id: str, partial: Path) -> Media:
@@ -104,6 +104,7 @@ def _save(project_id: str, kind: str, name: str, ext: str, media_id: str, partia
                 f"INSERT INTO media ({', '.join(values)}) VALUES ({', '.join(':' + k for k in values)})",
                 values,
             )
+            projects.touch(conn, project_id)
         if kind in analysis.KINDS:
             media.analysis = "waiting"
             analysis.enqueue(media_id)
@@ -133,10 +134,10 @@ def _with_analysis(row: sqlite3.Row) -> Media:
     media = Media(**{key: row[key] for key in COLUMNS})
     if media.kind in analysis.KINDS:
         progress = analysis.progress(media.id)
-        media.analysis_error = row["error"]
+        media.analysis_error = row["error"] or analysis.unsaved.get(media.id)
         media.analysis_progress = progress or 0
         media.analysis = (
-            "done" if row["analysed"] else "failed" if row["error"]
+            "done" if row["analysed"] else "failed" if media.analysis_error
             else "waiting" if progress is None else "running"
         )
     return media
@@ -219,7 +220,7 @@ def retry_analysis(project_id: str, media_id: str) -> None:
         failed = conn.execute(
             "DELETE FROM analysis WHERE media_id = ? AND error IS NOT NULL", (media_id,)
         ).rowcount
-    if failed:
+    if analysis.unsaved.pop(media_id, None) or failed:
         analysis.enqueue(media_id)
 
 
@@ -241,6 +242,7 @@ def remove(project_id: str, media_id: str) -> None:
     trash.mkdir(exist_ok=True)
     with analysis.released(project_id, media_id), db.connect() as conn:
         conn.execute("DELETE FROM media WHERE id = ?", (media_id,))
+        projects.touch(conn, project_id)
         try:
             if path.exists():
                 path.rename(trash / f"{project_id}-{path.name}")

@@ -60,6 +60,11 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def touch(conn, project_id: str) -> None:
+    """Mark a project as edited just now."""
+    conn.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (_now(), project_id))
+
+
 def _get(conn, project_id: str) -> Project:
     row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
     if row is None:

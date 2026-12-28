@@ -128,9 +128,10 @@ function MediaCard({ media, onOpen }: { media: Media; onOpen: () => void }) {
 
 export function MediaStep({ kind }: { kind: MediaKind }) {
   const { project, media, uploads } = useProject();
-  const [open, setOpen] = useState<Media>();
+  const [openId, setOpenId] = useState<string>();
   const { title, intro, empty, single } = MEDIA_KINDS[kind];
   const items = media.filter((m) => m.kind === kind);
+  const open = items.find((m) => m.id === openId);
   const pending = uploads.filter((u) => u.kind === kind);
   const full = single && (items.length > 0 || pending.some((u) => u.status !== "failed"));
 
@@ -145,7 +146,7 @@ export function MediaStep({ kind }: { kind: MediaKind }) {
       {items.length > 0 ? (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {items.map((m) => (
-            <MediaCard key={m.id} media={m} onOpen={() => setOpen(m)} />
+            <MediaCard key={m.id} media={m} onOpen={() => setOpenId(m.id)} />
           ))}
         </ul>
       ) : (
@@ -154,7 +155,7 @@ export function MediaStep({ kind }: { kind: MediaKind }) {
       {full && items.length > 0 && (
         <p className="text-sm text-muted">To use a different reference, remove this one first.</p>
       )}
-      {open && <MediaDialog projectId={project.id} media={open} onClose={() => setOpen(undefined)} />}
+      {open && <MediaDialog projectId={project.id} media={open} onClose={() => setOpenId(undefined)} />}
     </section>
   );
 }

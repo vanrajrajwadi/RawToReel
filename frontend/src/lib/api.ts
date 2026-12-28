@@ -33,11 +33,12 @@ export type Media = {
 };
 
 export type Analysis = {
+  warning: string | null;
   scenes: {
     number: number;
     start: number;
     end: number;
-    motion: string;
+    camera: { start: number; end: number; motion: string; shaky: boolean }[];
     loudness_db: number | null;
     issues: string[];
   }[];

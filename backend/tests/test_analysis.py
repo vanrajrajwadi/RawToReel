@@ -1,3 +1,4 @@
+import sqlite3
 import subprocess
 import time
 
@@ -30,6 +31,12 @@ def footage(tmp_path_factory):
     make("tilt down.mp4", *still, "-vf", "crop=640:360:300:50+t*120")
     make("zoom in.mp4", *still, "-vf", "scale=w='1200*(1+0.15*t)':h=-2:eval=frame,crop=640:360")
     make("shaky.mp4", *still, "-vf", "crop=640:360:250+12*sin(n*2.1):150+12*cos(n*2.7)")
+    flash = "drawbox=c=white:t=fill:enable='between(t,1,1.06)'"
+    make("flash.mp4", *still, "-vf", f"crop=640:360:250:150,{flash}")
+    make("late pan.mp4", *still[:-1], "12", "-vf", "crop=640:360:'50+max(0,t-8)*100':150")
+    make("whole.mkv", *still[:-1], "10", "-vf", "crop=640:360", "-g", "15")
+    whole = (folder / "whole.mkv").read_bytes()
+    (folder / "damaged.mkv").write_bytes(whole[:len(whole) // 2])
     make("dark.mp4", *still, "-vf", "crop=640:360:250:150,lutyuv=y=val*0.1+14")
     make("blurry.mp4", *still, "-vf", "crop=640:360:250:150,gblur=30")
     make("cuts.mp4", "-f", "lavfi", "-i", "color=red:s=640x360:r=30:d=1", "-f", "lavfi", "-i",
@@ -95,7 +102,8 @@ def test_cuts_sound_and_sheets(client, url, footage):
 @pytest.mark.parametrize("name", ["static", "pan right", "pan left", "tilt down", "zoom in"])
 def test_camera_movement(client, url, footage, name):
     _, result = analysed(client, url, footage / f"{name}.mp4")
-    assert [(s["motion"], s["issues"]) for s in result["scenes"]] == [(name, [])]
+    assert [([c["motion"] for c in s["camera"]], s["issues"]) for s in result["scenes"]] == [([name], [])]
+    assert result["warning"] is None
 
 
 @pytest.mark.parametrize("name", ["shaky", "dark", "blurry"])
@@ -104,7 +112,55 @@ def test_quality_hints(client, url, footage, name):
     assert len(result["scenes"]) == 1
     assert name in result["scenes"][0]["issues"]
     if name == "blurry":  # too little detail to judge the camera
-        assert (result["scenes"][0]["motion"], result["scenes"][0]["issues"]) == ("unknown", ["blurry"])
+        assert result["scenes"][0]["camera"][0]["motion"] == "unknown"
+        assert result["scenes"][0]["issues"] == ["blurry"]
+
+
+def test_flash_is_not_a_cut(client, url, footage):
+    _, result = analysed(client, url, footage / "flash.mp4")
+    assert len(result["scenes"]) == 1
+
+
+def test_camera_move_late_in_a_long_take(client, url, footage):
+    _, result = analysed(client, url, footage / "late pan.mp4")
+    camera = result["scenes"][0]["camera"]
+    assert [c["motion"] for c in camera] == ["static", "pan right"]
+    assert camera[1]["start"] == pytest.approx(8, abs=0.1)
+
+
+def test_damaged_video_carries_a_warning(client, url, footage):
+    _, result = analysed(client, url, footage / "damaged.mkv")
+    assert "of 10.0 seconds" in result["warning"]
+
+
+def test_failed_save_does_not_stop_the_next_video(client, url, footage, monkeypatch):
+    real, broken = analysis._run_job, []
+
+    def full_disk(media_id):
+        if not broken:
+            broken.append(media_id)
+            raise sqlite3.OperationalError("database or disk is full")
+        real(media_id)
+
+    monkeypatch.setattr(analysis, "_run_job", full_disk)
+    first = send(client, url, footage / "static.mp4")
+    send(client, url, footage / "static.mp4")
+    wait(client, url, "done")
+    assert client.get(url).json()[0]["analysis"] == "failed"
+    client.post(f"{url}/{first['id']}/analysis")
+    deadline = time.monotonic() + 20
+    while client.get(url).json()[0]["analysis"] != "done":
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+
+def test_old_results_are_measured_again(client, url, footage, monkeypatch):
+    analysed(client, url, footage / "static.mp4")
+    analysis.stop()
+    monkeypatch.setattr(analysis, "VERSION", analysis.VERSION + 1)
+    analysis.start()
+    assert client.get(url).json()[0]["analysis"] != "done"
+    wait(client, url, "done")
 
 
 @pytest.mark.parametrize("target", ["file", "project"])

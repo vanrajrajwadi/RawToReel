@@ -23,17 +23,22 @@ type Props = {
   initial?: ProjectInput;
   submitLabel: string;
   busyLabel: string;
+  onChange?: (input: ProjectInput) => void;
   onSubmit: (input: ProjectInput) => Promise<void>;
+  /** Keeps the button off after success, while the next page opens. */
+  leavesOnSubmit?: boolean;
 };
 
-export function ProjectForm({ initial = DEFAULTS, submitLabel, busyLabel, onSubmit }: Props) {
+export function ProjectForm({ initial = DEFAULTS, submitLabel, busyLabel, onChange, onSubmit, leavesOnSubmit }: Props) {
   const [values, setValues] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string>();
 
   function set<K extends keyof ProjectInput>(key: K, value: ProjectInput[K]) {
-    setValues((v) => ({ ...v, [key]: value }));
+    const next = { ...values, [key]: value };
+    setValues(next);
+    onChange?.(next);
     setSaved(false);
   }
 
@@ -43,12 +48,12 @@ export function ProjectForm({ initial = DEFAULTS, submitLabel, busyLabel, onSubm
     setError(undefined);
     try {
       await onSubmit(values);
+      if (leavesOnSubmit) return;
       setSaved(true);
     } catch (e) {
       setError(errorMessage(e));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   return (

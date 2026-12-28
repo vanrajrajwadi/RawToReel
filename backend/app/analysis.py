@@ -20,10 +20,12 @@ import numpy as np
 from . import config, db, ffmpeg
 
 KINDS = ("video", "reference")
+VERSION = 1  # raise this when results change, so that saved ones are measured again
 FPS = 15  # frames measured per second of video, so cuts are timed to about 0.07 s
 SIZE = 384  # longest side of a measured frame, and of a contact sheet cell
 MIN_SCENE = 0.4
 BLURRY = 25
+PIECE = 4  # seconds of camera movement judged together
 SHEET_COLUMNS, SHEET_ROWS, MAX_FRAMES = 4, 3, 48
 MAX_CELL_HEIGHT, LABEL_HEIGHT = 288, 26
 
@@ -37,6 +39,7 @@ _gate = threading.Lock()  # held while a video is open
 _current: tuple[str, str] | None = None  # (project_id, media_id)
 _progress: dict[str, float] = {}
 _stop: str | None = None  # media id to abandon
+unsaved: dict[str, str] = {}  # errors for results that could not be written to the database
 _shutdown = threading.Event()
 _thread: threading.Thread | None = None
 
@@ -46,7 +49,11 @@ def start() -> None:
     global _jobs, _thread
     _jobs = queue.SimpleQueue()
     _shutdown.clear()
+    unsaved.clear()
     with db.connect() as conn:
+        conn.execute(
+            "DELETE FROM analysis WHERE result IS NOT NULL AND json_extract(result, '$.version') IS NOT ?", (VERSION,)
+        )
         rows = conn.execute(
             "SELECT id FROM media WHERE kind IN ('video', 'reference')"
             " AND id NOT IN (SELECT media_id FROM analysis) ORDER BY created_at"
@@ -95,33 +102,40 @@ def released(project_id: str, media_id: str | None = None) -> Iterator[None]:
 
 
 def _work() -> None:
-    global _current, _stop
     while (media_id := _jobs.get()) is not None and not _shutdown.is_set():
         with _gate:
-            with db.connect() as conn:
-                media = conn.execute("SELECT * FROM media WHERE id = ?", (media_id,)).fetchone()
-            if media is None:  # removed while waiting
-                continue
-            _current, _progress[media_id] = (media["project_id"], media_id), 0.0
-            result = error = None
             try:
-                result = json.dumps(analyse(media))
-            except Stopped:
-                _jobs.put(media_id)  # dropped next time round, unless the removal failed
-            except ffmpeg.UnreadableMedia as exc:
-                error = str(exc)
-            except Exception:
-                logging.exception("Analysis of %s failed", media_id)
-                error = "The analysis failed. The backend window shows the details."
-            finally:
-                _current = _stop = None
-                _progress.pop(media_id, None)
-            if result or error:
-                try:
-                    with db.connect() as conn:
-                        conn.execute("INSERT OR REPLACE INTO analysis VALUES (?, ?, ?)", (media_id, result, error))
-                except sqlite3.IntegrityError:
-                    pass  # removed while finishing
+                _run_job(media_id)
+            except sqlite3.IntegrityError:
+                pass  # removed while finishing
+            except Exception:  # one bad job must not stop the ones after it
+                logging.exception("The analysis of %s could not be saved", media_id)
+                unsaved[media_id] = "The result could not be saved. Check your free disk space, then try again."
+
+
+def _run_job(media_id: str) -> None:
+    global _current, _stop
+    with db.connect() as conn:
+        media = conn.execute("SELECT * FROM media WHERE id = ?", (media_id,)).fetchone()
+    if media is None:  # removed while waiting
+        return
+    _current, _progress[media_id] = (media["project_id"], media_id), 0.0
+    result = error = None
+    try:
+        result = json.dumps({"version": VERSION, **analyse(media)})
+    except Stopped:
+        _jobs.put(media_id)  # dropped next time round, unless the removal failed
+        return
+    except ffmpeg.UnreadableMedia as exc:
+        error = str(exc)
+    except Exception:
+        logging.exception("Analysis of %s failed", media_id)
+        error = "The analysis failed. The backend window shows the details."
+    finally:
+        _current = _stop = None
+        _progress.pop(media_id, None)
+    with db.connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO analysis VALUES (?, ?, ?)", (media_id, result, error))
 
 
 def _frames(path: Path, width: int, height: int, media_id: str) -> Iterator[np.ndarray]:
@@ -171,9 +185,9 @@ def _find_cuts(change: np.ndarray) -> list[int]:
     """
     cuts = [0]
     for i in range(1, len(change)):
-        near = np.r_[change[max(1, i - 2):i], change[i + 1:i + 3]]
-        if change[i] > 15 and change[i] > 3 * max(near.mean() if len(near) else 0, 1) \
-                and i - cuts[-1] >= MIN_SCENE * FPS:
+        # A camera flash changes the picture twice in a row, so neither change stands out.
+        near = np.r_[change[max(1, i - 2):i], change[i + 1:i + 3]].max(initial=1)
+        if change[i] > max(15, 2 * near) and i - cuts[-1] >= MIN_SCENE * FPS:
             cuts.append(i)
     return cuts
 
@@ -195,6 +209,22 @@ def _motion(steps: np.ndarray) -> tuple[str, bool]:
     weight = np.convolve(np.ones(len(steps)), kernel, "same")
     jitter = [steps[:, i] - np.convolve(steps[:, i], kernel, "same") / weight for i in (0, 1)]
     return name if strength[name] >= 1 else "static", bool(np.hypot(*np.std(jitter, axis=1)) > 0.006)
+
+
+def _camera(steps: np.ndarray, sharpness: list[float], start: int, end: int) -> list[dict]:
+    """Label a scene's camera movement piece by piece, since one take often holds several."""
+    edges = np.linspace(start, end, max(1, round((end - start) / FPS / PIECE)) + 1).astype(int).tolist()
+    camera: list[dict] = []
+    for a, b in zip(edges, edges[1:]):
+        # Without detail, such as clear sky or fog, tracked movement is only noise.
+        clear = np.median(sharpness[a:b]) >= BLURRY
+        # The first step of a scene crosses the cut.
+        motion, shaky = _motion(steps[max(a, start + 1):b]) if clear else ("unknown", False)
+        if camera and (camera[-1]["motion"], camera[-1]["shaky"]) == (motion, shaky):
+            camera[-1]["end"] = round(b / FPS, 2)
+        else:
+            camera.append({"start": round(a / FPS, 2), "end": round(b / FPS, 2), "motion": motion, "shaky": shaky})
+    return camera
 
 
 def _pick_frames(scenes: list[tuple[float, float]]) -> list[tuple[int, float]]:
@@ -277,19 +307,18 @@ def analyse(media: sqlite3.Row) -> dict:
 
     scenes = []
     for number, (a, b) in enumerate(zip(edges, edges[1:]), 1):
-        inside = slice(a + 1, b)  # the first step of a scene crosses the cut
+        inside = slice(a + 1, b)
         light, sharp = float(np.median(brightness[a:b])), float(np.median(sharpness[a:b]))
-        # Without detail, such as clear sky or fog, tracked movement is only noise.
-        motion, shaky = _motion(steps[inside]) if sharp >= BLURRY else ("unknown", False)
+        camera = _camera(steps, sharpness, a, b)
         # Starting points for real footage. They only add hints; nothing is discarded.
         issues = [
             name for name, bad in (
-                ("shaky", shaky), ("blurry", sharp < BLURRY), ("dark", light < 40),
+                ("shaky", any(piece["shaky"] for piece in camera)), ("blurry", sharp < BLURRY), ("dark", light < 40),
                 ("overexposed", float(np.median(blown[a:b])) > 0.25),
             ) if bad
         ]
         scenes.append({
-            "number": number, "start": round(a / FPS, 2), "end": round(b / FPS, 2), "motion": motion,
+            "number": number, "start": round(a / FPS, 2), "end": round(b / FPS, 2), "camera": camera,
             "activity": round(float(change[inside].mean()), 1) if b - a > 1 else 0.0,
             "sharpness": round(sharp), "brightness": round(light),
             "loudness_db": None if sound is None else _decibels(sound[int(a / FPS * 8000):int(b / FPS * 8000)]),
@@ -314,7 +343,11 @@ def analyse(media: sqlite3.Row) -> dict:
         frames.append({"scene": scene + 1, "time": round(time, 2)})
         pictures.append(picture)
     sheets = _write_sheets(sheet_folder(project_id, media_id), frames, pictures, height)
-    return {"scenes": scenes, "moments": sorted(moments), "frames": frames, "sheets": sheets}
+    read, expected = len(change) / FPS, media["duration"]
+    warning = None
+    if read < expected - max(1, expected * 0.05):
+        warning = f"The picture stops at {read:.1f} of {expected:.1f} seconds. The file may be damaged."
+    return {"warning": warning, "scenes": scenes, "moments": sorted(moments), "frames": frames, "sheets": sheets}
 
 
 def _sound(path: Path) -> np.ndarray:

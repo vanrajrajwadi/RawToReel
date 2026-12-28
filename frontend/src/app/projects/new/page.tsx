@@ -12,6 +12,7 @@ export default function NewProject() {
       <ProjectForm
         submitLabel="Create project"
         busyLabel="Creating…"
+        leavesOnSubmit
         onSubmit={async (input) => {
           const project = await api.createProject(input);
           router.push(`/projects/${project.id}`);

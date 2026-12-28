@@ -35,9 +35,12 @@ export function UploadList({ uploads }: { uploads: Upload[] }) {
                 Try again
               </button>
             )}
-            <button type="button" className="btn btn-quiet" onClick={() => dropUpload(upload.key)}>
-              {failed ? "Dismiss" : "Cancel"}
-            </button>
+            {/* At 100% the backend already has the file, so cancelling would no longer stop it. */}
+            {upload.progress < 1 && (
+              <button type="button" className="btn btn-quiet" onClick={() => dropUpload(upload.key)}>
+                {failed ? "Dismiss" : "Cancel"}
+              </button>
+            )}
           </li>
         );
       })}
